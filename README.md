@@ -104,6 +104,7 @@ The exact filter values should be confirmed through the collection discovery wor
 Current validation note:
 
 - `HAP` has already been confirmed as a working smoke-run target against live MAST queries.
+- `ULLYSES` has also been confirmed as a working smoke-run target, but it must be filtered by `provenance_name=ULLYSES`, not by `project=ULLYSES`.
 - Other starter collection filters remain candidates until validated against live response behavior.
 
 ## Official Workflow Notes

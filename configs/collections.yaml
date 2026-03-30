@@ -14,7 +14,7 @@ collections:
     collection_type: hlsp
     enabled: true
     criteria:
-      project:
+      provenance_name:
         - ULLYSES
 
   - collection_code: hap
