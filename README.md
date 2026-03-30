@@ -76,6 +76,12 @@ hlsp-mast normalize --config configs/collections.yaml
 hlsp-mast dq --config configs/collections.yaml
 ```
 
+Smoke-run config for the first live validation:
+
+```bash
+hlsp-mast run --config configs/smoke-hap.yaml --snapshot-date 2026-03-30
+```
+
 ## Design Constraints
 
 - `obsid` and `obs_id` are stored separately
@@ -94,6 +100,11 @@ The config ships with four starter targets that are reasonable HLSP candidates f
 - `hstpromo`
 
 The exact filter values should be confirmed through the collection discovery workflow before the first production-scale run.
+
+Current validation note:
+
+- `HAP` has already been confirmed as a working smoke-run target against live MAST queries.
+- Other starter collection filters remain candidates until validated against live response behavior.
 
 ## Official Workflow Notes
 

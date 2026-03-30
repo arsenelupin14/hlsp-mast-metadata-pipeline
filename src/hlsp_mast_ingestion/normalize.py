@@ -108,7 +108,9 @@ def normalize_products(
                     record.get("productFilename") or record.get("product_filename") or record.get("filename")
                 )
                 data_uri = _as_nullable(record.get("dataURI") or record.get("dataUri"))
-                obsid = _as_nullable(record.get("obsid") or record.get("obsID"))
+                obsid = _as_nullable(
+                    record.get("parent_obsid") or record.get("obsid") or record.get("obsID")
+                )
                 mapped = {
                     "snapshot_date": context.snapshot_date,
                     "source_system": source_system,

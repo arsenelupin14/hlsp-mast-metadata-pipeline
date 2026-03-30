@@ -1,0 +1,18 @@
+defaults:
+  source_system: mast
+  page_size: 5
+  max_pages: 1
+  product_batch_size: 3
+  timeout_seconds: 60
+  retry_attempts: 3
+  retry_backoff_seconds: 2
+  output_root: ..
+
+collections:
+  - collection_code: hap
+    collection_name: Hubble Advanced Products
+    collection_type: hlsp
+    enabled: true
+    criteria:
+      project:
+        - HAP

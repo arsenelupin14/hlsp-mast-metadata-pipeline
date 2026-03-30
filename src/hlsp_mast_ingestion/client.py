@@ -82,16 +82,17 @@ class MastMetadataClient:
         batches: list[ProductBatch] = []
 
         for batch_number, obsid_batch in enumerate(chunked(obsids, product_batch_size), start=1):
+            obsid_batch_strings = [str(obsid) for obsid in obsid_batch]
             request_timestamp = iso_now()
             request_fingerprint = stable_json_hash(
                 {
                     "operation": "get_product_list",
-                    "obsids": obsid_batch,
+                    "obsids": obsid_batch_strings,
                     "product_batch_size": product_batch_size,
                     "batch_number": batch_number,
                 }
             )
-            table = Observations.get_product_list(obsid_batch)
+            table = Observations.get_product_list(obsid_batch_strings)
             records = self._table_to_records(table)
             batches.append(
                 ProductBatch(
@@ -99,7 +100,7 @@ class MastMetadataClient:
                     row_count=len(records),
                     request_timestamp=request_timestamp,
                     request_fingerprint=request_fingerprint,
-                    obsids=list(obsid_batch),
+                    obsids=obsid_batch_strings,
                     records=records,
                 )
             )
