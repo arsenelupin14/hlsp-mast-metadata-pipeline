@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hlsp-mast-metadata-pipeline"
+version = "0.1.0"
+description = "Metadata-first multi-archive HLSP/MAST ingestion pipeline."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "Ikbar Faiz" }
+]
+dependencies = [
+  "astroquery>=0.4.10",
+  "astropy>=6.0",
+  "duckdb>=1.1",
+  "pandas>=2.2",
+  "pyarrow>=17.0",
+  "pyyaml>=6.0",
+  "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+hlsp-mast = "hlsp_mast_ingestion.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

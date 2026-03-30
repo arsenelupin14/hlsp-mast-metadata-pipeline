@@ -1,0 +1,106 @@
+# HLSP / MAST Metadata Pipeline
+
+Metadata-first multi-archive ingestion pipeline for High Level Science Products (HLSP) hosted at MAST.
+
+This project is intentionally scoped around metadata and product manifests first:
+
+- fetch observation metadata from MAST
+- expand each observation into a product manifest via `obsid`
+- persist raw API snapshots
+- normalize into stable observation and product tables
+- publish snapshot and latest views
+- run basic data quality checks and run-level monitoring
+
+The first target is not bulk file download. The target is a reliable metadata lake/warehouse foundation that can be rerun safely and scaled to additional HLSP collections without a rewrite.
+
+## MVP
+
+In scope:
+
+- 2-4 starter HLSP collections
+- observation metadata ingestion
+- product manifest expansion
+- bronze raw JSON snapshots
+- silver normalized parquet tables
+- gold latest views and summary outputs
+- idempotent reruns
+- basic DQ checks and run logs
+
+Out of scope for the first implementation:
+
+- full bulk download of science files
+- heavy downstream analysis products
+- distributed orchestration
+- cloud object storage integration
+
+## Repo Layout
+
+```text
+configs/                 Pipeline and collection configuration
+docs/                    Charter, architecture, and data contract
+src/hlsp_mast_ingestion/ Pipeline package
+tests/                   Contract and normalization tests
+data/                    Local bronze/silver/gold outputs
+logs/                    Run logs and failure reports
+```
+
+## Data Model
+
+Primary entities:
+
+- `collections`
+- `observations`
+- `products`
+
+Snapshot strategy:
+
+- Bronze: append-only raw response payloads
+- Silver: normalized snapshot tables
+- Gold: latest views, summary tables, and run metrics
+
+## CLI
+
+After installing the package:
+
+```bash
+pip install -e .
+hlsp-mast run --config configs/collections.yaml --snapshot-date 2026-03-30
+```
+
+Useful subcommands:
+
+```bash
+hlsp-mast discover-observations --config configs/collections.yaml
+hlsp-mast expand-products --config configs/collections.yaml
+hlsp-mast normalize --config configs/collections.yaml
+hlsp-mast dq --config configs/collections.yaml
+```
+
+## Design Constraints
+
+- `obsid` and `obs_id` are stored separately
+- product expansion is always keyed from `obsid`
+- every run gets a snapshot timestamp and request fingerprint
+- raw payloads are kept even after normalization
+- collection onboarding should be config-driven
+
+## Starter Target Collections
+
+The config ships with four starter targets that are reasonable HLSP candidates for early validation:
+
+- `ullyses`
+- `hap`
+- `phangs_hst`
+- `hstpromo`
+
+The exact filter values should be confirmed through the collection discovery workflow before the first production-scale run.
+
+## Official Workflow Notes
+
+This scaffold follows the official MAST / astroquery workflow where observation discovery is the entry point and product expansion is performed from `obsid`, not `obs_id`.
+
+References:
+
+- MAST API docs: <https://mast.stsci.edu/api/v0/>
+- Astroquery MAST docs: <https://astroquery.readthedocs.io/en/latest/mast/mast.html>
+- `Observations.get_product_list` docs: <https://astroquery.readthedocs.io/en/stable/_modules/astroquery/mast/observations.html>

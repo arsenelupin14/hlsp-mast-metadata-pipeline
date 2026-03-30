@@ -1,0 +1,42 @@
+defaults:
+  source_system: mast
+  page_size: 500
+  max_pages: 10
+  product_batch_size: 200
+  timeout_seconds: 60
+  retry_attempts: 3
+  retry_backoff_seconds: 2
+  output_root: ..
+
+collections:
+  - collection_code: ullyses
+    collection_name: ULLYSES
+    collection_type: hlsp
+    enabled: true
+    criteria:
+      project:
+        - ULLYSES
+
+  - collection_code: hap
+    collection_name: Hubble Advanced Products
+    collection_type: hlsp
+    enabled: true
+    criteria:
+      project:
+        - HAP
+
+  - collection_code: phangs_hst
+    collection_name: PHANGS-HST
+    collection_type: hlsp
+    enabled: true
+    criteria:
+      project:
+        - PHANGS
+
+  - collection_code: hstpromo
+    collection_name: HSTPROMO
+    collection_type: hlsp
+    enabled: false
+    criteria:
+      project:
+        - HSTPROMO
