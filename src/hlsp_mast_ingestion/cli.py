@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 
 from .config import build_run_context, load_config
 from .pipeline import (
+    discover_collections,
     discover_observations,
     expand_products,
     normalize_and_publish,
     run_dq_checks,
     run_pipeline,
 )
-from .storage import PipelineStorage
 from .client import MastMetadataClient
+from .storage import PipelineStorage
 
 
 def main() -> None:
@@ -25,7 +25,7 @@ def main() -> None:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    for command in ("run", "discover-observations", "expand-products", "normalize", "dq"):
+    for command in ("run", "discover-collections", "discover-observations", "expand-products", "normalize", "dq"):
         subparser = subparsers.add_parser(command)
         subparser.add_argument("--snapshot-date", default=None)
 
@@ -39,31 +39,53 @@ def main() -> None:
     config = load_config(args.config)
     context = build_run_context(args.snapshot_date)
     storage = PipelineStorage(config.defaults.output_root)
-    client = MastMetadataClient()
+    client = MastMetadataClient(
+        retry_attempts=config.defaults.retry_attempts,
+        retry_backoff_seconds=config.defaults.retry_backoff_seconds,
+    )
 
-    if args.command == "discover-observations":
-        _, counts = discover_observations(
+    if args.command == "discover-collections":
+        report = discover_collections(
             config=config,
             context=context,
             storage=storage,
             client=client,
         )
-        print(json.dumps({"run_id": context.run_id, "observation_counts": counts}, indent=2))
+        print(json.dumps(report, indent=2))
+        return
+
+    if args.command == "discover-observations":
+        result = discover_observations(
+            config=config,
+            context=context,
+            storage=storage,
+            client=client,
+        )
+        print(
+            json.dumps(
+                {
+                    "run_id": context.run_id,
+                    "observation_counts": result.counts,
+                    "failure_count": len(result.failures),
+                },
+                indent=2,
+            )
+        )
         return
 
     if args.command == "expand-products":
-        observations_raw, _ = discover_observations(
+        observations_result = discover_observations(
             config=config,
             context=context,
             storage=storage,
             client=client,
         )
-        products_raw = expand_products(
+        products_result = expand_products(
             config=config,
             context=context,
             storage=storage,
             client=client,
-            observations_raw=observations_raw,
+            observations_raw=observations_result.pages_by_collection,
         )
         print(
             json.dumps(
@@ -71,8 +93,9 @@ def main() -> None:
                     "run_id": context.run_id,
                     "product_batch_counts": {
                         collection_code: len(batches)
-                        for collection_code, batches in products_raw.items()
+                        for collection_code, batches in products_result.batches_by_collection.items()
                     },
+                    "failure_count": len(products_result.failures),
                 },
                 indent=2,
             )
@@ -80,25 +103,25 @@ def main() -> None:
         return
 
     if args.command == "normalize":
-        observations_raw, _ = discover_observations(
+        observations_result = discover_observations(
             config=config,
             context=context,
             storage=storage,
             client=client,
         )
-        products_raw = expand_products(
+        products_result = expand_products(
             config=config,
             context=context,
             storage=storage,
             client=client,
-            observations_raw=observations_raw,
+            observations_raw=observations_result.pages_by_collection,
         )
         published = normalize_and_publish(
             config=config,
             context=context,
             storage=storage,
-            observations_raw=observations_raw,
-            products_raw=products_raw,
+            observations_raw=observations_result.pages_by_collection,
+            products_raw=products_result.batches_by_collection,
         )
         print(
             json.dumps(

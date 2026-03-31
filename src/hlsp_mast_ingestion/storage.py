@@ -55,6 +55,11 @@ class PipelineStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def discovery_log_path(self, context: RunContext) -> Path:
+        path = self.logs_root / f"{context.run_id}.discovery.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     @staticmethod
     def write_json(path: Path, payload: Any) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

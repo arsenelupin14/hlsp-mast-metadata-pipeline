@@ -22,6 +22,15 @@ class DefaultSettings:
 
 
 @dataclass(frozen=True)
+class DiscoverySettings:
+    enabled: bool
+    base_criteria: dict[str, Any]
+    fields: tuple[str, ...]
+    page_size: int
+    max_pages: int | None
+
+
+@dataclass(frozen=True)
 class CollectionTarget:
     collection_code: str
     collection_name: str
@@ -33,6 +42,7 @@ class CollectionTarget:
 @dataclass(frozen=True)
 class PipelineConfig:
     defaults: DefaultSettings
+    discovery: DiscoverySettings
     collections: tuple[CollectionTarget, ...]
     config_path: Path
 
@@ -69,6 +79,24 @@ def load_config(path: str | Path) -> PipelineConfig:
         output_root=(config_path.parent / defaults_raw.get("output_root", ".")).resolve(),
     )
 
+    discovery_raw = raw_config.get("discovery", {})
+    discovery = DiscoverySettings(
+        enabled=bool(discovery_raw.get("enabled", True)),
+        base_criteria=discovery_raw.get("base_criteria", {"obs_collection": ["HLSP"]}),
+        fields=tuple(
+            discovery_raw.get(
+                "fields",
+                ("provenance_name", "project", "obs_collection", "instrument_name"),
+            )
+        ),
+        page_size=int(discovery_raw.get("page_size", defaults.page_size)),
+        max_pages=(
+            int(discovery_raw["max_pages"])
+            if discovery_raw.get("max_pages") not in (None, "", "null")
+            else 3
+        ),
+    )
+
     collections = tuple(
         CollectionTarget(
             collection_code=item["collection_code"],
@@ -82,6 +110,7 @@ def load_config(path: str | Path) -> PipelineConfig:
 
     return PipelineConfig(
         defaults=defaults,
+        discovery=discovery,
         collections=collections,
         config_path=config_path,
     )

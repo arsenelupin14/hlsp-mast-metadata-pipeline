@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from .client import MastMetadataClient
+from .client import (
+    MastMetadataClient,
+    RequestFailure,
+    RequestMetric,
+)
 from .config import PipelineConfig, RunContext, build_run_context, load_config
 from .contracts import COLLECTIONS_CONTRACT, OBSERVATIONS_CONTRACT, PRODUCTS_CONTRACT
 from .dq import build_dq_report
@@ -19,31 +26,49 @@ from .normalize import (
 from .storage import PipelineStorage
 
 
+@dataclass(frozen=True)
+class ObservationPhaseResult:
+    pages_by_collection: dict[str, list[Any]]
+    counts: dict[str, int | None]
+    request_metrics: list[dict[str, Any]]
+    failures: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class ProductPhaseResult:
+    batches_by_collection: dict[str, list[Any]]
+    request_metrics: list[dict[str, Any]]
+    failures: list[dict[str, Any]]
+
+
 def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> dict[str, Any]:
     config = load_config(config_path)
     context = build_run_context(snapshot_date)
     storage = PipelineStorage(config.defaults.output_root)
-    client = MastMetadataClient()
+    client = MastMetadataClient(
+        retry_attempts=config.defaults.retry_attempts,
+        retry_backoff_seconds=config.defaults.retry_backoff_seconds,
+    )
 
-    observations_raw, observation_counts = discover_observations(
+    observation_result = discover_observations(
         config=config,
         context=context,
         storage=storage,
         client=client,
     )
-    products_raw = expand_products(
+    product_result = expand_products(
         config=config,
         context=context,
         storage=storage,
         client=client,
-        observations_raw=observations_raw,
+        observations_raw=observation_result.pages_by_collection,
     )
     published = normalize_and_publish(
         config=config,
         context=context,
         storage=storage,
-        observations_raw=observations_raw,
-        products_raw=products_raw,
+        observations_raw=observation_result.pages_by_collection,
+        products_raw=product_result.batches_by_collection,
     )
     dq_report = run_dq_checks(
         storage=storage,
@@ -52,18 +77,42 @@ def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> d
         products_snapshot=published["products_snapshot"],
     )
 
+    request_metrics = [*observation_result.request_metrics, *product_result.request_metrics]
+    failures = [*observation_result.failures, *product_result.failures]
     summary = {
         "run_id": context.run_id,
         "snapshot_date": context.snapshot_date,
         "started_at": context.started_at,
         "collection_count": len(config.enabled_collections),
-        "observation_request_counts": observation_counts,
+        "observation_request_counts": observation_result.counts,
         "total_observations": int(len(published["observations_snapshot"])),
         "total_products": int(len(published["products_snapshot"])),
         "dq_passed": all(check["passed"] for check in dq_report["checks"]),
+        "run_status": "success" if not failures else "partial_success",
+        "total_requests": len(request_metrics),
+        "total_failed_requests": len(failures),
+        "total_retry_count": sum(int(item["retry_count"]) for item in request_metrics),
+        "request_metrics_summary": _summarize_request_metrics(request_metrics),
     }
-    storage.write_json(storage.run_log_path(context), {"summary": summary, "dq": dq_report})
-    storage.write_json(storage.failure_report_path(context), {"failures": []})
+    storage.write_json(
+        storage.run_log_path(context),
+        {
+            "summary": summary,
+            "requests": request_metrics,
+            "dq": dq_report,
+            "failures": failures,
+        },
+    )
+    storage.write_json(
+        storage.failure_report_path(context),
+        {
+            "summary": {
+                "run_id": context.run_id,
+                "failure_count": len(failures),
+            },
+            "failures": failures,
+        },
+    )
     return summary
 
 
@@ -73,20 +122,36 @@ def discover_observations(
     context: RunContext,
     storage: PipelineStorage,
     client: MastMetadataClient,
-) -> tuple[dict[str, list[Any]], dict[str, int | None]]:
+) -> ObservationPhaseResult:
     pages_by_collection: dict[str, list[Any]] = {}
     counts: dict[str, int | None] = {}
+    request_metrics: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
 
     for target in config.enabled_collections:
-        total_count, pages = client.fetch_observation_pages(
+        result = client.fetch_observation_pages(
             criteria=target.criteria,
             page_size=config.defaults.page_size,
             max_pages=config.defaults.max_pages,
         )
-        counts[target.collection_code] = total_count
-        pages_by_collection[target.collection_code] = pages
+        counts[target.collection_code] = result.total_count
+        pages_by_collection[target.collection_code] = result.pages
+        request_metrics.extend(
+            _serialize_request_metrics(
+                result.request_metrics,
+                collection_code=target.collection_code,
+                phase="observations",
+            )
+        )
+        failures.extend(
+            _serialize_failures(
+                result.failures,
+                collection_code=target.collection_code,
+                phase="observations",
+            )
+        )
         bronze_dir = storage.bronze_dir(context, "observations", target.collection_code)
-        for page in pages:
+        for page in result.pages:
             storage.write_json(
                 bronze_dir / f"page_{page.page_number:05d}.json",
                 {
@@ -104,12 +169,19 @@ def discover_observations(
             {
                 "collection_code": target.collection_code,
                 "collection_name": target.collection_name,
-                "page_count": len(pages),
-                "total_count": total_count,
+                "page_count": len(result.pages),
+                "total_count": result.total_count,
+                "request_count": len(result.request_metrics),
+                "failure_count": len(result.failures),
             },
         )
 
-    return pages_by_collection, counts
+    return ObservationPhaseResult(
+        pages_by_collection=pages_by_collection,
+        counts=counts,
+        request_metrics=request_metrics,
+        failures=failures,
+    )
 
 
 def expand_products(
@@ -119,18 +191,34 @@ def expand_products(
     storage: PipelineStorage,
     client: MastMetadataClient,
     observations_raw: dict[str, list[Any]],
-) -> dict[str, list[Any]]:
+) -> ProductPhaseResult:
     batches_by_collection: dict[str, list[Any]] = {}
+    request_metrics: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
 
     for target in config.enabled_collections:
         obsids = _extract_obsids(observations_raw.get(target.collection_code, []))
-        batches = client.fetch_products(
+        result = client.fetch_products(
             obsids=obsids,
             product_batch_size=config.defaults.product_batch_size,
         )
-        batches_by_collection[target.collection_code] = batches
+        batches_by_collection[target.collection_code] = result.batches
+        request_metrics.extend(
+            _serialize_request_metrics(
+                result.request_metrics,
+                collection_code=target.collection_code,
+                phase="products",
+            )
+        )
+        failures.extend(
+            _serialize_failures(
+                result.failures,
+                collection_code=target.collection_code,
+                phase="products",
+            )
+        )
         bronze_dir = storage.bronze_dir(context, "products", target.collection_code)
-        for batch in batches:
+        for batch in result.batches:
             storage.write_json(
                 bronze_dir / f"batch_{batch.batch_number:05d}.json",
                 {
@@ -147,12 +235,64 @@ def expand_products(
             bronze_dir / "manifest.json",
             {
                 "collection_code": target.collection_code,
-                "batch_count": len(batches),
+                "batch_count": len(result.batches),
                 "distinct_obsids": len(obsids),
+                "request_count": len(result.request_metrics),
+                "failure_count": len(result.failures),
             },
         )
 
-    return batches_by_collection
+    return ProductPhaseResult(
+        batches_by_collection=batches_by_collection,
+        request_metrics=request_metrics,
+        failures=failures,
+    )
+
+
+def discover_collections(
+    *,
+    config: PipelineConfig,
+    context: RunContext,
+    storage: PipelineStorage,
+    client: MastMetadataClient,
+) -> dict[str, Any]:
+    result = client.fetch_observation_pages(
+        criteria=config.discovery.base_criteria,
+        page_size=config.discovery.page_size,
+        max_pages=config.discovery.max_pages,
+        include_count=False,
+    )
+    records = [
+        record
+        for page in result.pages
+        for record in page.records
+    ]
+    report = {
+        "run_id": context.run_id,
+        "snapshot_date": context.snapshot_date,
+        "started_at": context.started_at,
+        "base_criteria": config.discovery.base_criteria,
+        "fields": list(config.discovery.fields),
+        "pages_analyzed": len(result.pages),
+        "records_analyzed": len(records),
+        "total_count": result.total_count,
+        "request_metrics": _serialize_request_metrics(
+            result.request_metrics,
+            collection_code="discovery",
+            phase="discovery",
+        ),
+        "failures": _serialize_failures(
+            result.failures,
+            collection_code="discovery",
+            phase="discovery",
+        ),
+        "candidates": {
+            field: _summarize_candidates(records, field)
+            for field in config.discovery.fields
+        },
+    }
+    storage.write_json(storage.discovery_log_path(context), report)
+    return report
 
 
 def normalize_and_publish(
@@ -251,3 +391,93 @@ def _extract_obsids(pages: list[Any]) -> list[Any]:
             seen.add(obsid)
             obsids.append(obsid)
     return obsids
+
+
+def _serialize_request_metrics(
+    metrics: list[RequestMetric],
+    *,
+    collection_code: str,
+    phase: str,
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "collection_code": collection_code,
+            "phase": phase,
+            "operation": metric.operation,
+            "request_timestamp": metric.request_timestamp,
+            "request_fingerprint": metric.request_fingerprint,
+            "duration_seconds": metric.duration_seconds,
+            "attempt_count": metric.attempt_count,
+            "retry_count": metric.retry_count,
+            "success": metric.success,
+            "row_count": metric.row_count,
+            "total_count": metric.total_count,
+            "page_number": metric.page_number,
+            "batch_number": metric.batch_number,
+            "obsid_count": metric.obsid_count,
+        }
+        for metric in metrics
+    ]
+
+
+def _serialize_failures(
+    failures: list[RequestFailure],
+    *,
+    collection_code: str,
+    phase: str,
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "collection_code": collection_code,
+            "phase": phase,
+            "operation": failure.operation,
+            "request_timestamp": failure.request_timestamp,
+            "request_fingerprint": failure.request_fingerprint,
+            "attempt_count": failure.attempt_count,
+            "error_type": failure.error_type,
+            "error_message": failure.error_message,
+            "page_number": failure.page_number,
+            "batch_number": failure.batch_number,
+            "obsid_count": failure.obsid_count,
+        }
+        for failure in failures
+    ]
+
+
+def _summarize_request_metrics(request_metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    by_collection: dict[str, dict[str, Any]] = {}
+    for item in request_metrics:
+        entry = by_collection.setdefault(
+            item["collection_code"],
+            {
+                "request_count": 0,
+                "retry_count": 0,
+                "total_duration_seconds": 0.0,
+            },
+        )
+        entry["request_count"] += 1
+        entry["retry_count"] += int(item["retry_count"] or 0)
+        entry["total_duration_seconds"] = round(
+            entry["total_duration_seconds"] + float(item["duration_seconds"] or 0.0),
+            6,
+        )
+    return {"by_collection": by_collection}
+
+
+def _summarize_candidates(records: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    counts: Counter[str] = Counter()
+    for record in records:
+        raw_value = record.get(field)
+        if raw_value in (None, "", [], ()):
+            continue
+        counts[_normalize_candidate_value(raw_value)] += 1
+    return [
+        {"value": value, "sample_count": count}
+        for value, count in counts.most_common()
+    ]
+
+
+def _normalize_candidate_value(value: Any) -> str:
+    if isinstance(value, (list, tuple, set)):
+        return "|".join(sorted(str(item) for item in value))
+    return str(value)

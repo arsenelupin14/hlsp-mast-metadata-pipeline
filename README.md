@@ -70,6 +70,7 @@ hlsp-mast run --config configs/collections.yaml --snapshot-date 2026-03-30
 Useful subcommands:
 
 ```bash
+hlsp-mast discover-collections --config configs/collections.yaml
 hlsp-mast discover-observations --config configs/collections.yaml
 hlsp-mast expand-products --config configs/collections.yaml
 hlsp-mast normalize --config configs/collections.yaml
@@ -96,7 +97,7 @@ The config ships with four starter targets that are reasonable HLSP candidates f
 
 - `ullyses`
 - `hap`
-- `phangs_hst`
+- `hags`
 - `hstpromo`
 
 The exact filter values should be confirmed through the collection discovery workflow before the first production-scale run.
@@ -105,7 +106,36 @@ Current validation note:
 
 - `HAP` has already been confirmed as a working smoke-run target against live MAST queries.
 - `ULLYSES` has also been confirmed as a working smoke-run target, but it must be filtered by `provenance_name=ULLYSES`, not by `project=ULLYSES`.
+- `HAGS` has now also been confirmed as a working smoke-run target via `provenance_name=HAGS`.
 - Other starter collection filters remain candidates until validated against live response behavior.
+
+## Live Checkpoints
+
+Current confirmed live smoke-runs:
+
+- `HAP`
+  - filter: `project=HAP`
+  - snapshot: `2026-03-30`
+  - observations: `5`
+  - products: `272`
+- `ULLYSES`
+  - filter: `provenance_name=ULLYSES`
+  - snapshot: `2026-03-30`
+  - observations: `5`
+  - products: `897`
+- `HAGS`
+  - filter: `provenance_name=HAGS`
+  - snapshot: `2026-03-31`
+  - observations: `5`
+  - products: `10`
+
+The pipeline now also writes request-level metrics and failure artifacts per run:
+
+- request timestamps and fingerprints
+- latency per request
+- retry counts
+- row counts per observation page and product batch
+- separate failure report JSON
 
 ## Official Workflow Notes
 

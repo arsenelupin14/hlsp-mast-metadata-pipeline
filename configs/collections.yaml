@@ -8,6 +8,19 @@ defaults:
   retry_backoff_seconds: 2
   output_root: ..
 
+discovery:
+  enabled: true
+  base_criteria:
+    obs_collection:
+      - HLSP
+  fields:
+    - provenance_name
+    - project
+    - obs_collection
+    - instrument_name
+  page_size: 200
+  max_pages: 2
+
 collections:
   - collection_code: ullyses
     collection_name: ULLYSES
@@ -25,10 +38,18 @@ collections:
       project:
         - HAP
 
+  - collection_code: hags
+    collection_name: HAGS
+    collection_type: hlsp
+    enabled: true
+    criteria:
+      provenance_name:
+        - HAGS
+
   - collection_code: phangs_hst
     collection_name: PHANGS-HST
     collection_type: hlsp
-    enabled: true
+    enabled: false
     criteria:
       project:
         - PHANGS
