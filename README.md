@@ -90,6 +90,7 @@ hlsp-mast run --config configs/smoke-hap.yaml --snapshot-date 2026-03-30
 - every run gets a snapshot timestamp and request fingerprint
 - raw payloads are kept even after normalization
 - collection onboarding should be config-driven
+- load behavior is explicit: `initial_load` resets history from the current snapshot, `incremental_load` appends to existing history
 
 ## Starter Target Collections
 
@@ -136,6 +137,28 @@ The pipeline now also writes request-level metrics and failure artifacts per run
 - retry counts
 - row counts per observation page and product batch
 - separate failure report JSON
+
+## Load Modes
+
+Default config behavior is `incremental_load`.
+
+- `incremental_load`
+  - append the current snapshot into silver history
+  - refresh gold latest views from the merged history
+- `initial_load`
+  - treat the current snapshot as a fresh bootstrap
+  - replace existing silver history with the current snapshot before rebuilding latest views
+
+CLI override examples:
+
+```bash
+hlsp-mast run --config configs/smoke-hags.yaml --snapshot-date 2026-04-01 --load-mode initial_load
+hlsp-mast normalize --config configs/collections.yaml --snapshot-date 2026-04-01 --load-mode incremental_load
+```
+
+Latest live validation for load modes:
+
+- `initial_load` was validated live on `2026-04-01` with the `HAGS` smoke config.
 
 ## Official Workflow Notes
 

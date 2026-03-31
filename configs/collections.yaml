@@ -1,5 +1,6 @@
 defaults:
   source_system: mast
+  load_mode: incremental_load
   page_size: 500
   max_pages: 10
   product_batch_size: 200

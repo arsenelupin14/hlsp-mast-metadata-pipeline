@@ -12,7 +12,7 @@ from .client import (
     RequestFailure,
     RequestMetric,
 )
-from .config import PipelineConfig, RunContext, build_run_context, load_config
+from .config import PipelineConfig, RunContext, VALID_LOAD_MODES, build_run_context, load_config
 from .contracts import COLLECTIONS_CONTRACT, OBSERVATIONS_CONTRACT, PRODUCTS_CONTRACT
 from .dq import build_dq_report
 from .normalize import (
@@ -41,7 +41,11 @@ class ProductPhaseResult:
     failures: list[dict[str, Any]]
 
 
-def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> dict[str, Any]:
+def run_pipeline(
+    config_path: str | Path,
+    snapshot_date: str | None = None,
+    load_mode: str | None = None,
+) -> dict[str, Any]:
     config = load_config(config_path)
     context = build_run_context(snapshot_date)
     storage = PipelineStorage(config.defaults.output_root)
@@ -49,6 +53,7 @@ def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> d
         retry_attempts=config.defaults.retry_attempts,
         retry_backoff_seconds=config.defaults.retry_backoff_seconds,
     )
+    effective_load_mode = _resolve_load_mode(config, load_mode)
 
     observation_result = discover_observations(
         config=config,
@@ -69,6 +74,7 @@ def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> d
         storage=storage,
         observations_raw=observation_result.pages_by_collection,
         products_raw=product_result.batches_by_collection,
+        load_mode=effective_load_mode,
     )
     dq_report = run_dq_checks(
         storage=storage,
@@ -84,6 +90,7 @@ def run_pipeline(config_path: str | Path, snapshot_date: str | None = None) -> d
         "snapshot_date": context.snapshot_date,
         "started_at": context.started_at,
         "collection_count": len(config.enabled_collections),
+        "load_mode": effective_load_mode,
         "observation_request_counts": observation_result.counts,
         "total_observations": int(len(published["observations_snapshot"])),
         "total_products": int(len(published["products_snapshot"])),
@@ -302,6 +309,7 @@ def normalize_and_publish(
     storage: PipelineStorage,
     observations_raw: dict[str, list[Any]],
     products_raw: dict[str, list[Any]],
+    load_mode: str,
 ) -> dict[str, pd.DataFrame]:
     targets = {target.collection_code: target for target in config.enabled_collections}
     collections_snapshot = build_collections_snapshot(config, context)
@@ -325,6 +333,7 @@ def normalize_and_publish(
         natural_keys=list(COLLECTIONS_CONTRACT.natural_keys),
         business_keys=list(COLLECTIONS_CONTRACT.business_keys),
         snapshot_date=context.snapshot_date,
+        load_mode=load_mode,
     )
     _publish_entity(
         storage=storage,
@@ -333,6 +342,7 @@ def normalize_and_publish(
         natural_keys=list(OBSERVATIONS_CONTRACT.natural_keys),
         business_keys=list(OBSERVATIONS_CONTRACT.business_keys),
         snapshot_date=context.snapshot_date,
+        load_mode=load_mode,
     )
     _publish_entity(
         storage=storage,
@@ -341,6 +351,7 @@ def normalize_and_publish(
         natural_keys=list(PRODUCTS_CONTRACT.natural_keys),
         business_keys=list(PRODUCTS_CONTRACT.business_keys),
         snapshot_date=context.snapshot_date,
+        load_mode=load_mode,
     )
 
     return {
@@ -370,10 +381,11 @@ def _publish_entity(
     natural_keys: list[str],
     business_keys: list[str],
     snapshot_date: str,
+    load_mode: str,
 ) -> None:
     storage.write_parquet(storage.silver_snapshot_path(entity, snapshot_date), snapshot)
     existing = storage.read_parquet(storage.silver_history_path(entity))
-    snapshot_history = append_snapshot(existing, snapshot, natural_keys)
+    snapshot_history = _materialize_history(existing, snapshot, natural_keys, load_mode)
     decorated_history = decorate_history(snapshot_history, business_keys)
     latest = build_latest_view(decorated_history, business_keys)
     storage.write_parquet(storage.silver_history_path(entity), decorated_history)
@@ -391,6 +403,30 @@ def _extract_obsids(pages: list[Any]) -> list[Any]:
             seen.add(obsid)
             obsids.append(obsid)
     return obsids
+
+
+def _materialize_history(
+    existing: pd.DataFrame,
+    current: pd.DataFrame,
+    natural_keys: list[str],
+    load_mode: str,
+) -> pd.DataFrame:
+    if load_mode == "initial_load":
+        return current.reset_index(drop=True)
+    if load_mode == "incremental_load":
+        return append_snapshot(existing, current, natural_keys)
+    raise ValueError(
+        f"Unsupported load mode '{load_mode}'. Expected one of: {', '.join(VALID_LOAD_MODES)}."
+    )
+
+
+def _resolve_load_mode(config: PipelineConfig, override: str | None) -> str:
+    load_mode = override or config.defaults.load_mode
+    if load_mode not in VALID_LOAD_MODES:
+        raise ValueError(
+            f"Unsupported load mode '{load_mode}'. Expected one of: {', '.join(VALID_LOAD_MODES)}."
+        )
+    return load_mode
 
 
 def _serialize_request_metrics(

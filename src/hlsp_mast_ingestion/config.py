@@ -8,10 +8,13 @@ import yaml
 
 from .utils import iso_now, make_run_id
 
+VALID_LOAD_MODES = ("initial_load", "incremental_load")
+
 
 @dataclass(frozen=True)
 class DefaultSettings:
     source_system: str
+    load_mode: str
     page_size: int
     max_pages: int | None
     product_batch_size: int
@@ -64,8 +67,11 @@ def load_config(path: str | Path) -> PipelineConfig:
         raw_config = yaml.safe_load(handle) or {}
 
     defaults_raw = raw_config.get("defaults", {})
+    load_mode = defaults_raw.get("load_mode", "incremental_load")
+    _validate_load_mode(load_mode)
     defaults = DefaultSettings(
         source_system=defaults_raw.get("source_system", "mast"),
+        load_mode=load_mode,
         page_size=int(defaults_raw.get("page_size", 500)),
         max_pages=(
             int(defaults_raw["max_pages"])
@@ -123,3 +129,10 @@ def build_run_context(snapshot_date: str | None = None) -> RunContext:
         run_id=make_run_id(),
         started_at=iso_now(),
     )
+
+
+def _validate_load_mode(load_mode: str) -> None:
+    if load_mode not in VALID_LOAD_MODES:
+        raise ValueError(
+            f"Unsupported load mode '{load_mode}'. Expected one of: {', '.join(VALID_LOAD_MODES)}."
+        )

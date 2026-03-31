@@ -28,11 +28,21 @@ def main() -> None:
     for command in ("run", "discover-collections", "discover-observations", "expand-products", "normalize", "dq"):
         subparser = subparsers.add_parser(command)
         subparser.add_argument("--snapshot-date", default=None)
+        if command in ("run", "normalize"):
+            subparser.add_argument(
+                "--load-mode",
+                default=None,
+                help="Override config load mode with initial_load or incremental_load.",
+            )
 
     args = parser.parse_args()
 
     if args.command == "run":
-        summary = run_pipeline(args.config, snapshot_date=args.snapshot_date)
+        summary = run_pipeline(
+            args.config,
+            snapshot_date=args.snapshot_date,
+            load_mode=args.load_mode,
+        )
         print(json.dumps(summary, indent=2))
         return
 
@@ -122,12 +132,14 @@ def main() -> None:
             storage=storage,
             observations_raw=observations_result.pages_by_collection,
             products_raw=products_result.batches_by_collection,
+            load_mode=args.load_mode or config.defaults.load_mode,
         )
         print(
             json.dumps(
                 {
                     "run_id": context.run_id,
                     "snapshot_date": context.snapshot_date,
+                    "load_mode": args.load_mode or config.defaults.load_mode,
                     "observations": int(len(published["observations_snapshot"])),
                     "products": int(len(published["products_snapshot"])),
                 },
