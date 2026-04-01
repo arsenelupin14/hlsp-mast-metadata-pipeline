@@ -159,6 +159,10 @@ hlsp-mast normalize --config configs/collections.yaml --snapshot-date 2026-04-01
 Latest live validation for load modes:
 
 - `initial_load` was validated live on `2026-04-01` with the `HAGS` smoke config.
+- `incremental_load` was validated live on `2026-04-02` with the `HAGS` smoke config.
+  - silver history appended from `2026-04-01` to `2026-04-02`
+  - prior records now carry `valid_to=2026-04-02`
+  - gold latest views now point to the `2026-04-02` snapshot
 
 ## Official Workflow Notes
 
