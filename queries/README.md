@@ -34,3 +34,5 @@ Recommended order:
 6. `06_failure_details.sql`
 7. `07_dq_volume_metrics.sql`
 8. `08_failure_category_summary.sql`
+9. `09_collection_coverage.sql`
+10. `10_snapshot_drift.sql`

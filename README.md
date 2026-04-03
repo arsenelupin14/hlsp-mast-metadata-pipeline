@@ -153,6 +153,9 @@ The pipeline now also writes request-level metrics and failure artifacts per run
   - `retryable`
 - synthetic failure demos can be generated with:
   - `./.venv/bin/python examples/run_failure_demo.py --reset-registry`
+- query pack now also includes normalized history inspection:
+  - `queries/09_collection_coverage.sql`
+  - `queries/10_snapshot_drift.sql`
 
 ## Load Modes
 
