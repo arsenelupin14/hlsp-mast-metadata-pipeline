@@ -7,8 +7,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from hlsp_mast_ingestion.config import load_config
-from hlsp_mast_ingestion.pipeline import _materialize_history, _summarize_candidates
+from hlsp_mast_ingestion.config import RunContext, load_config
+from hlsp_mast_ingestion.pipeline import (
+    _materialize_history,
+    _publish_run_registry,
+    _summarize_candidates,
+)
+from hlsp_mast_ingestion.storage import PipelineStorage
 
 
 class DiscoveryConfigTest(unittest.TestCase):
@@ -155,6 +160,92 @@ class LoadModeTest(unittest.TestCase):
 
         self.assertEqual(len(result), 2)
         self.assertEqual(result["obsid"].tolist(), [1, 2])
+
+
+class RunRegistryTest(unittest.TestCase):
+    def test_publish_run_registry_writes_queryable_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            storage = PipelineStorage(Path(tmp_dir))
+            contexts = [
+                RunContext(
+                    snapshot_date="2026-04-03",
+                    run_id="20260403T000000Z",
+                    started_at="2026-04-03T00:00:00Z",
+                ),
+                RunContext(
+                    snapshot_date="2026-04-04",
+                    run_id="20260404T000000Z",
+                    started_at="2026-04-04T00:00:00Z",
+                ),
+            ]
+
+            for context in contexts:
+                _publish_run_registry(
+                    storage=storage,
+                    context=context,
+                    summary={
+                        "run_id": context.run_id,
+                        "snapshot_date": context.snapshot_date,
+                        "started_at": context.started_at,
+                        "collection_count": 1,
+                        "load_mode": "incremental_load",
+                        "total_observations": 5,
+                        "total_products": 10,
+                        "dq_passed": True,
+                        "run_status": "success",
+                        "total_requests": 2,
+                        "total_failed_requests": 0,
+                        "total_retry_count": 0,
+                        "observation_request_counts": {"hags": 217},
+                        "request_metrics_summary": {
+                            "by_collection": {
+                                "hags": {
+                                    "request_count": 2,
+                                    "retry_count": 0,
+                                    "total_duration_seconds": 1.5,
+                                }
+                            }
+                        },
+                    },
+                    dq_report={
+                        "checks": [{"name": "dq.check", "passed": True}],
+                        "metrics": {"observation_rows": 5, "product_rows": 10},
+                    },
+                    request_metrics=[
+                        {
+                            "collection_code": "hags",
+                            "phase": "observations",
+                            "operation": "query_criteria",
+                            "request_timestamp": f"{context.snapshot_date}T00:00:01Z",
+                            "request_fingerprint": f"{context.run_id}-obs-1",
+                            "duration_seconds": 1.0,
+                            "attempt_count": 1,
+                            "retry_count": 0,
+                            "success": True,
+                            "row_count": 5,
+                            "total_count": None,
+                            "page_number": 1,
+                            "batch_number": None,
+                            "obsid_count": None,
+                        }
+                    ],
+                    failures=[],
+                    collection_codes=["hags"],
+                )
+
+            run_registry = storage.read_parquet(storage.gold_run_registry_path())
+            request_metrics = storage.read_parquet(storage.gold_request_metrics_path())
+            request_failures = storage.read_parquet(storage.gold_request_failures_path())
+
+            self.assertEqual(len(run_registry), 2)
+            self.assertEqual(set(run_registry["run_id"].tolist()), {item.run_id for item in contexts})
+            self.assertTrue((run_registry["load_mode"] == "incremental_load").all())
+            self.assertEqual(len(request_metrics), 2)
+            self.assertEqual(
+                set(request_metrics["request_fingerprint"].tolist()),
+                {f"{item.run_id}-obs-1" for item in contexts},
+            )
+            self.assertTrue(request_failures.empty)
 
 
 if __name__ == "__main__":

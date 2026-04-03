@@ -45,6 +45,21 @@ class PipelineStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def gold_run_registry_path(self) -> Path:
+        path = self.data_root / "gold" / "run_registry.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def gold_request_metrics_path(self) -> Path:
+        path = self.data_root / "gold" / "request_metrics.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def gold_request_failures_path(self) -> Path:
+        path = self.data_root / "gold" / "request_failures.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     def run_log_path(self, context: RunContext) -> Path:
         path = self.logs_root / f"{context.run_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)

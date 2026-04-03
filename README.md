@@ -137,6 +137,10 @@ The pipeline now also writes request-level metrics and failure artifacts per run
 - retry counts
 - row counts per observation page and product batch
 - separate failure report JSON
+- queryable parquet tables in `data/gold/`:
+  - `run_registry.parquet`
+  - `request_metrics.parquet`
+  - `request_failures.parquet`
 
 ## Load Modes
 

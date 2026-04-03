@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +120,15 @@ def run_pipeline(
             },
             "failures": failures,
         },
+    )
+    _publish_run_registry(
+        storage=storage,
+        context=context,
+        summary=summary,
+        dq_report=dq_report,
+        request_metrics=request_metrics,
+        failures=failures,
+        collection_codes=[target.collection_code for target in config.enabled_collections],
     )
     return summary
 
@@ -517,3 +527,144 @@ def _normalize_candidate_value(value: Any) -> str:
     if isinstance(value, (list, tuple, set)):
         return "|".join(sorted(str(item) for item in value))
     return str(value)
+
+
+def _publish_run_registry(
+    *,
+    storage: PipelineStorage,
+    context: RunContext,
+    summary: dict[str, Any],
+    dq_report: dict[str, Any],
+    request_metrics: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+    collection_codes: list[str],
+) -> None:
+    run_registry_row = {
+        "run_id": summary["run_id"],
+        "snapshot_date": summary["snapshot_date"],
+        "started_at": summary["started_at"],
+        "collection_count": summary["collection_count"],
+        "collection_codes": "|".join(sorted(collection_codes)),
+        "load_mode": summary["load_mode"],
+        "total_observations": summary["total_observations"],
+        "total_products": summary["total_products"],
+        "dq_passed": summary["dq_passed"],
+        "dq_check_count": len(dq_report.get("checks", [])),
+        "dq_failed_check_count": sum(
+            1 for check in dq_report.get("checks", []) if not check.get("passed", False)
+        ),
+        "dq_metrics_json": _json_string(dq_report.get("metrics", {})),
+        "run_status": summary["run_status"],
+        "total_requests": summary["total_requests"],
+        "total_failed_requests": summary["total_failed_requests"],
+        "total_retry_count": summary["total_retry_count"],
+        "observation_request_counts_json": _json_string(summary["observation_request_counts"]),
+        "request_metrics_summary_json": _json_string(summary["request_metrics_summary"]),
+    }
+    run_registry_frame = pd.DataFrame([run_registry_row])
+    request_metrics_frame = pd.DataFrame(
+        [
+            {
+                "run_id": context.run_id,
+                "snapshot_date": context.snapshot_date,
+                "load_mode": summary["load_mode"],
+                **metric,
+            }
+            for metric in request_metrics
+        ]
+    )
+    if request_metrics_frame.empty:
+        request_metrics_frame = pd.DataFrame(
+            columns=[
+                "run_id",
+                "snapshot_date",
+                "load_mode",
+                "collection_code",
+                "phase",
+                "operation",
+                "request_timestamp",
+                "request_fingerprint",
+                "duration_seconds",
+                "attempt_count",
+                "retry_count",
+                "success",
+                "row_count",
+                "total_count",
+                "page_number",
+                "batch_number",
+                "obsid_count",
+            ]
+        )
+    failures_frame = pd.DataFrame(
+        [
+            {
+                "run_id": context.run_id,
+                "snapshot_date": context.snapshot_date,
+                "load_mode": summary["load_mode"],
+                **failure,
+            }
+            for failure in failures
+        ]
+    )
+    if failures_frame.empty:
+        failures_frame = pd.DataFrame(
+            columns=[
+                "run_id",
+                "snapshot_date",
+                "load_mode",
+                "collection_code",
+                "phase",
+                "operation",
+                "request_timestamp",
+                "request_fingerprint",
+                "attempt_count",
+                "error_type",
+                "error_message",
+                "page_number",
+                "batch_number",
+                "obsid_count",
+            ]
+        )
+
+    _upsert_table(
+        storage=storage,
+        path=storage.gold_run_registry_path(),
+        frame=run_registry_frame,
+        key_columns=["run_id"],
+    )
+    _upsert_table(
+        storage=storage,
+        path=storage.gold_request_metrics_path(),
+        frame=request_metrics_frame,
+        key_columns=["run_id", "request_fingerprint"],
+    )
+    _upsert_table(
+        storage=storage,
+        path=storage.gold_request_failures_path(),
+        frame=failures_frame,
+        key_columns=["run_id", "request_fingerprint", "operation"],
+    )
+
+
+def _upsert_table(
+    *,
+    storage: PipelineStorage,
+    path: Path,
+    frame: pd.DataFrame,
+    key_columns: list[str],
+) -> None:
+    if frame.empty:
+        if not path.exists():
+            storage.write_parquet(path, frame)
+        return
+    existing = storage.read_parquet(path)
+    if existing.empty:
+        storage.write_parquet(path, frame.reset_index(drop=True))
+        return
+    combined = pd.concat([existing, frame], ignore_index=True)
+    combined = combined.drop_duplicates(subset=key_columns, keep="last").reset_index(drop=True)
+    storage.write_parquet(path, combined)
+
+
+def _json_string(payload: Any) -> str:
+    return json.dumps(payload, sort_keys=True)
