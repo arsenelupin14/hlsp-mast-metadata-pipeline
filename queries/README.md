@@ -1,0 +1,29 @@
+# Query Examples
+
+This directory contains DuckDB SQL examples for the operational parquet surfaces written by the pipeline:
+
+- `data/gold/run_registry.parquet`
+- `data/gold/request_metrics.parquet`
+- `data/gold/request_failures.parquet`
+
+Run a query from the repo root with DuckDB in Python:
+
+```bash
+./.venv/bin/python - <<'PY'
+from pathlib import Path
+import duckdb
+
+sql = Path("queries/01_run_history.sql").read_text(encoding="utf-8")
+print(duckdb.sql(sql).df().to_string(index=False))
+PY
+```
+
+Recommended order:
+
+1. `01_run_history.sql`
+2. `02_collection_run_summary.sql`
+3. `03_request_latency_by_operation.sql`
+4. `04_slowest_requests.sql`
+5. `05_runs_needing_attention.sql`
+6. `06_failure_details.sql`
+7. `07_dq_volume_metrics.sql`

@@ -38,6 +38,7 @@ Out of scope for the first implementation:
 ```text
 configs/                 Pipeline and collection configuration
 docs/                    Charter, architecture, and data contract
+queries/                 DuckDB SQL examples for run and request surfaces
 src/hlsp_mast_ingestion/ Pipeline package
 tests/                   Contract and normalization tests
 data/                    Local bronze/silver/gold outputs
