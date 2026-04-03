@@ -312,6 +312,71 @@ def discover_collections(
     return report
 
 
+def backfill_run_registry(
+    *,
+    storage: PipelineStorage,
+    reset: bool = False,
+) -> dict[str, Any]:
+    registry_paths = [
+        storage.gold_run_registry_path(),
+        storage.gold_request_metrics_path(),
+        storage.gold_request_failures_path(),
+    ]
+    if reset:
+        for path in registry_paths:
+            storage.delete_file(path)
+
+    run_log_paths = sorted(
+        path
+        for path in storage.logs_root.glob("*.json")
+        if not any(path.name.endswith(suffix) for suffix in (".dq.json", ".failures.json", ".discovery.json"))
+    )
+
+    processed_runs = 0
+    skipped_files: list[str] = []
+    for path in run_log_paths:
+        payload = _read_json_file(path)
+        summary = payload.get("summary")
+        if not isinstance(summary, dict) or "run_id" not in summary:
+            skipped_files.append(path.name)
+            continue
+        dq_report = _load_dq_report(storage, path, payload)
+        failures = _load_failure_report(storage, path, payload)
+        request_metrics = payload.get("requests", [])
+        if not isinstance(request_metrics, list):
+            request_metrics = []
+
+        context = RunContext(
+            snapshot_date=str(summary.get("snapshot_date", "")),
+            run_id=str(summary["run_id"]),
+            started_at=str(summary.get("started_at", "")),
+        )
+        normalized_summary = _normalize_backfill_summary(summary, dq_report, request_metrics, failures)
+        collection_codes = _extract_collection_codes(normalized_summary, request_metrics, failures)
+        _publish_run_registry(
+            storage=storage,
+            context=context,
+            summary=normalized_summary,
+            dq_report=dq_report,
+            request_metrics=request_metrics,
+            failures=failures,
+            collection_codes=collection_codes,
+        )
+        processed_runs += 1
+
+    registry_frame = storage.read_parquet(storage.gold_run_registry_path())
+    metrics_frame = storage.read_parquet(storage.gold_request_metrics_path())
+    failures_frame = storage.read_parquet(storage.gold_request_failures_path())
+    return {
+        "processed_runs": processed_runs,
+        "skipped_files": skipped_files,
+        "run_registry_rows": int(len(registry_frame)),
+        "request_metrics_rows": int(len(metrics_frame)),
+        "request_failures_rows": int(len(failures_frame)),
+        "reset": reset,
+    }
+
+
 def normalize_and_publish(
     *,
     config: PipelineConfig,
@@ -527,6 +592,86 @@ def _normalize_candidate_value(value: Any) -> str:
     if isinstance(value, (list, tuple, set)):
         return "|".join(sorted(str(item) for item in value))
     return str(value)
+
+
+def _read_json_file(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _load_dq_report(storage: PipelineStorage, path: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    dq_report = payload.get("dq")
+    if isinstance(dq_report, dict):
+        return dq_report
+    dq_path = storage.logs_root / f"{path.stem}.dq.json"
+    if dq_path.exists():
+        return _read_json_file(dq_path)
+    return {"checks": [], "metrics": {}}
+
+
+def _load_failure_report(storage: PipelineStorage, path: Path, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    failures = payload.get("failures")
+    if isinstance(failures, list):
+        return failures
+    failure_path = storage.logs_root / f"{path.stem}.failures.json"
+    if failure_path.exists():
+        failure_payload = _read_json_file(failure_path)
+        loaded_failures = failure_payload.get("failures", [])
+        if isinstance(loaded_failures, list):
+            return loaded_failures
+    return []
+
+
+def _normalize_backfill_summary(
+    summary: dict[str, Any],
+    dq_report: dict[str, Any],
+    request_metrics: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> dict[str, Any]:
+    observation_request_counts = summary.get("observation_request_counts", {})
+    if not isinstance(observation_request_counts, dict):
+        observation_request_counts = {}
+    request_metrics_summary = summary.get("request_metrics_summary")
+    if not isinstance(request_metrics_summary, dict):
+        request_metrics_summary = _summarize_request_metrics(request_metrics)
+    return {
+        "run_id": str(summary["run_id"]),
+        "snapshot_date": str(summary.get("snapshot_date", "")),
+        "started_at": str(summary.get("started_at", "")),
+        "collection_count": int(summary.get("collection_count", len(observation_request_counts))),
+        "load_mode": str(summary.get("load_mode", "legacy_unknown")),
+        "observation_request_counts": observation_request_counts,
+        "total_observations": int(summary.get("total_observations", 0)),
+        "total_products": int(summary.get("total_products", 0)),
+        "dq_passed": bool(summary.get("dq_passed", all(check.get("passed", False) for check in dq_report.get("checks", [])))),
+        "run_status": str(summary.get("run_status", "success" if not failures else "partial_success")),
+        "total_requests": int(summary.get("total_requests", len(request_metrics))),
+        "total_failed_requests": int(summary.get("total_failed_requests", len(failures))),
+        "total_retry_count": int(
+            summary.get(
+                "total_retry_count",
+                sum(int(item.get("retry_count") or 0) for item in request_metrics),
+            )
+        ),
+        "request_metrics_summary": request_metrics_summary,
+    }
+
+
+def _extract_collection_codes(
+    summary: dict[str, Any],
+    request_metrics: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> list[str]:
+    codes = set(str(code) for code in summary.get("observation_request_counts", {}).keys())
+    for item in request_metrics:
+        collection_code = item.get("collection_code")
+        if collection_code:
+            codes.add(str(collection_code))
+    for item in failures:
+        collection_code = item.get("collection_code")
+        if collection_code:
+            codes.add(str(collection_code))
+    return sorted(codes)
 
 
 def _publish_run_registry(

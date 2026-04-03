@@ -70,6 +70,7 @@ hlsp-mast run --config configs/collections.yaml --snapshot-date 2026-03-30
 Useful subcommands:
 
 ```bash
+hlsp-mast backfill-run-registry --config configs/collections.yaml --reset
 hlsp-mast discover-collections --config configs/collections.yaml
 hlsp-mast discover-observations --config configs/collections.yaml
 hlsp-mast expand-products --config configs/collections.yaml
@@ -141,6 +142,9 @@ The pipeline now also writes request-level metrics and failure artifacts per run
   - `run_registry.parquet`
   - `request_metrics.parquet`
   - `request_failures.parquet`
+- legacy JSON logs can be backfilled into these parquet tables with:
+  - `hlsp-mast backfill-run-registry --config configs/collections.yaml --reset`
+  - older runs without explicit load-mode metadata are tagged as `legacy_unknown`
 
 ## Load Modes
 

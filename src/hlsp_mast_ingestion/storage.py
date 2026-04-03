@@ -60,6 +60,11 @@ class PipelineStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    @staticmethod
+    def delete_file(path: Path) -> None:
+        if path.exists():
+            path.unlink()
+
     def run_log_path(self, context: RunContext) -> Path:
         path = self.logs_root / f"{context.run_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)

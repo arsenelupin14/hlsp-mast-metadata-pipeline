@@ -5,6 +5,7 @@ import json
 
 from .config import build_run_context, load_config
 from .pipeline import (
+    backfill_run_registry,
     discover_collections,
     discover_observations,
     expand_products,
@@ -25,7 +26,15 @@ def main() -> None:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    for command in ("run", "discover-collections", "discover-observations", "expand-products", "normalize", "dq"):
+    for command in (
+        "run",
+        "backfill-run-registry",
+        "discover-collections",
+        "discover-observations",
+        "expand-products",
+        "normalize",
+        "dq",
+    ):
         subparser = subparsers.add_parser(command)
         subparser.add_argument("--snapshot-date", default=None)
         if command in ("run", "normalize"):
@@ -33,6 +42,12 @@ def main() -> None:
                 "--load-mode",
                 default=None,
                 help="Override config load mode with initial_load or incremental_load.",
+            )
+        if command == "backfill-run-registry":
+            subparser.add_argument(
+                "--reset",
+                action="store_true",
+                help="Delete existing registry parquet tables before rebuilding from logs.",
             )
 
     args = parser.parse_args()
@@ -53,6 +68,14 @@ def main() -> None:
         retry_attempts=config.defaults.retry_attempts,
         retry_backoff_seconds=config.defaults.retry_backoff_seconds,
     )
+
+    if args.command == "backfill-run-registry":
+        report = backfill_run_registry(
+            storage=storage,
+            reset=args.reset,
+        )
+        print(json.dumps(report, indent=2))
+        return
 
     if args.command == "discover-collections":
         report = discover_collections(

@@ -9,6 +9,7 @@ import pandas as pd
 
 from hlsp_mast_ingestion.config import RunContext, load_config
 from hlsp_mast_ingestion.pipeline import (
+    backfill_run_registry,
     _materialize_history,
     _publish_run_registry,
     _summarize_candidates,
@@ -245,6 +246,43 @@ class RunRegistryTest(unittest.TestCase):
                 set(request_metrics["request_fingerprint"].tolist()),
                 {f"{item.run_id}-obs-1" for item in contexts},
             )
+            self.assertTrue(request_failures.empty)
+
+    def test_backfill_run_registry_handles_legacy_log_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            storage = PipelineStorage(Path(tmp_dir))
+            storage.write_json(
+                storage.logs_root / "20260330T015710Z.json",
+                {
+                    "summary": {
+                        "run_id": "20260330T015710Z",
+                        "snapshot_date": "2026-03-30",
+                        "started_at": "2026-03-30T01:57:10.287119+00:00",
+                        "collection_count": 1,
+                        "observation_request_counts": {"ullyses": 509},
+                        "total_observations": 5,
+                        "total_products": 897,
+                        "dq_passed": True,
+                    },
+                    "dq": {
+                        "checks": [{"name": "dq.check", "passed": True}],
+                        "metrics": {"observation_rows": 5, "product_rows": 897},
+                    },
+                },
+            )
+
+            report = backfill_run_registry(storage=storage, reset=True)
+
+            run_registry = storage.read_parquet(storage.gold_run_registry_path())
+            request_metrics = storage.read_parquet(storage.gold_request_metrics_path())
+            request_failures = storage.read_parquet(storage.gold_request_failures_path())
+
+            self.assertEqual(report["processed_runs"], 1)
+            self.assertEqual(len(run_registry), 1)
+            self.assertEqual(run_registry.iloc[0]["run_id"], "20260330T015710Z")
+            self.assertEqual(run_registry.iloc[0]["load_mode"], "legacy_unknown")
+            self.assertEqual(run_registry.iloc[0]["collection_codes"], "ullyses")
+            self.assertTrue(request_metrics.empty)
             self.assertTrue(request_failures.empty)
 
 
