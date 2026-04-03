@@ -151,6 +151,8 @@ The pipeline now also writes request-level metrics and failure artifacts per run
   - `failure_category`
   - `failure_severity`
   - `retryable`
+- synthetic failure demos can be generated with:
+  - `./.venv/bin/python examples/run_failure_demo.py --reset-registry`
 
 ## Load Modes
 

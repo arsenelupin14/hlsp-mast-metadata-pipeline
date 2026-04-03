@@ -19,3 +19,9 @@ Write results to CSV files:
 ```bash
 ./.venv/bin/python examples/run_query_examples.py --all --output-dir examples/output
 ```
+
+Generate a synthetic failed run and rebuild the registry surface:
+
+```bash
+./.venv/bin/python examples/run_failure_demo.py --reset-registry
+```
