@@ -9,6 +9,7 @@ import pandas as pd
 
 from hlsp_mast_ingestion.config import RunContext, load_config
 from hlsp_mast_ingestion.pipeline import (
+    _classify_failure,
     backfill_run_registry,
     _materialize_history,
     _publish_run_registry,
@@ -268,6 +269,21 @@ class RunRegistryTest(unittest.TestCase):
                         "checks": [{"name": "dq.check", "passed": True}],
                         "metrics": {"observation_rows": 5, "product_rows": 897},
                     },
+                    "failures": [
+                        {
+                            "collection_code": "ullyses",
+                            "phase": "observations",
+                            "operation": "query_criteria",
+                            "request_timestamp": "2026-03-30T01:57:00Z",
+                            "request_fingerprint": "legacy-failure-1",
+                            "attempt_count": 3,
+                            "error_type": "ReadTimeout",
+                            "error_message": "The request timed out after 60 seconds",
+                            "page_number": 1,
+                            "batch_number": None,
+                            "obsid_count": None,
+                        }
+                    ],
                 },
             )
 
@@ -283,7 +299,33 @@ class RunRegistryTest(unittest.TestCase):
             self.assertEqual(run_registry.iloc[0]["load_mode"], "legacy_unknown")
             self.assertEqual(run_registry.iloc[0]["collection_codes"], "ullyses")
             self.assertTrue(request_metrics.empty)
-            self.assertTrue(request_failures.empty)
+            self.assertEqual(len(request_failures), 1)
+            self.assertEqual(request_failures.iloc[0]["failure_category"], "timeout")
+            self.assertTrue(bool(request_failures.iloc[0]["retryable"]))
+
+
+class FailureClassificationTest(unittest.TestCase):
+    def test_classify_failure_marks_timeout_as_retryable_warning(self) -> None:
+        classified = _classify_failure(
+            error_type="ReadTimeout",
+            error_message="The request timed out after 60 seconds",
+            operation="query_criteria",
+        )
+
+        self.assertEqual(classified["failure_category"], "timeout")
+        self.assertEqual(classified["failure_severity"], "warning")
+        self.assertTrue(classified["retryable"])
+
+    def test_classify_failure_marks_schema_error_as_critical(self) -> None:
+        classified = _classify_failure(
+            error_type="KeyError",
+            error_message="Missing expected field in response payload",
+            operation="get_product_list",
+        )
+
+        self.assertEqual(classified["failure_category"], "response_shape")
+        self.assertEqual(classified["failure_severity"], "critical")
+        self.assertFalse(classified["retryable"])
 
 
 if __name__ == "__main__":

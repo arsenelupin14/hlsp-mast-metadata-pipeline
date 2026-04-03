@@ -38,6 +38,7 @@ Out of scope for the first implementation:
 ```text
 configs/                 Pipeline and collection configuration
 docs/                    Charter, architecture, and data contract
+examples/                Small runners for query and ops inspection
 queries/                 DuckDB SQL examples for run and request surfaces
 src/hlsp_mast_ingestion/ Pipeline package
 tests/                   Contract and normalization tests
@@ -146,6 +147,10 @@ The pipeline now also writes request-level metrics and failure artifacts per run
 - legacy JSON logs can be backfilled into these parquet tables with:
   - `hlsp-mast backfill-run-registry --config configs/collections.yaml --reset`
   - older runs without explicit load-mode metadata are tagged as `legacy_unknown`
+- request failures are now categorized into:
+  - `failure_category`
+  - `failure_severity`
+  - `retryable`
 
 ## Load Modes
 

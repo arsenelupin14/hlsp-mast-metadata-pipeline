@@ -537,8 +537,15 @@ def _serialize_failures(
     collection_code: str,
     phase: str,
 ) -> list[dict[str, Any]]:
-    return [
-        {
+    serialized: list[dict[str, Any]] = []
+    for failure in failures:
+        classified = _classify_failure(
+            error_type=failure.error_type,
+            error_message=failure.error_message,
+            operation=failure.operation,
+        )
+        serialized.append(
+            {
             "collection_code": collection_code,
             "phase": phase,
             "operation": failure.operation,
@@ -547,12 +554,15 @@ def _serialize_failures(
             "attempt_count": failure.attempt_count,
             "error_type": failure.error_type,
             "error_message": failure.error_message,
+            "failure_category": classified["failure_category"],
+            "failure_severity": classified["failure_severity"],
+            "retryable": classified["retryable"],
             "page_number": failure.page_number,
             "batch_number": failure.batch_number,
             "obsid_count": failure.obsid_count,
         }
-        for failure in failures
-    ]
+        )
+    return serialized
 
 
 def _summarize_request_metrics(request_metrics: list[dict[str, Any]]) -> dict[str, Any]:
@@ -594,6 +604,24 @@ def _normalize_candidate_value(value: Any) -> str:
     return str(value)
 
 
+def _classify_failure(*, error_type: str, error_message: str, operation: str) -> dict[str, Any]:
+    text = f"{error_type} {error_message} {operation}".lower()
+
+    if any(token in text for token in ("timeout", "timed out", "readtimeout")):
+        return {"failure_category": "timeout", "failure_severity": "warning", "retryable": True}
+    if any(token in text for token in ("429", "too many requests", "rate limit")):
+        return {"failure_category": "rate_limit", "failure_severity": "warning", "retryable": True}
+    if any(token in text for token in ("connection", "dns", "ssl", "proxy", "network")):
+        return {"failure_category": "network", "failure_severity": "warning", "retryable": True}
+    if any(token in text for token in ("401", "403", "permission", "forbidden", "unauthorized")):
+        return {"failure_category": "access", "failure_severity": "critical", "retryable": False}
+    if any(token in text for token in ("json", "parse", "schema", "keyerror", "valueerror", "indexerror")):
+        return {"failure_category": "response_shape", "failure_severity": "critical", "retryable": False}
+    if any(token in text for token in ("5xx", "500", "502", "503", "504", "server error")):
+        return {"failure_category": "upstream_server", "failure_severity": "warning", "retryable": True}
+    return {"failure_category": "unknown", "failure_severity": "warning", "retryable": True}
+
+
 def _read_json_file(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
@@ -612,14 +640,40 @@ def _load_dq_report(storage: PipelineStorage, path: Path, payload: dict[str, Any
 def _load_failure_report(storage: PipelineStorage, path: Path, payload: dict[str, Any]) -> list[dict[str, Any]]:
     failures = payload.get("failures")
     if isinstance(failures, list):
-        return failures
+        return _normalize_failure_records(failures)
     failure_path = storage.logs_root / f"{path.stem}.failures.json"
     if failure_path.exists():
         failure_payload = _read_json_file(failure_path)
         loaded_failures = failure_payload.get("failures", [])
         if isinstance(loaded_failures, list):
-            return loaded_failures
+            return _normalize_failure_records(loaded_failures)
     return []
+
+
+def _normalize_failure_records(failures: list[Any]) -> list[dict[str, Any]]:
+    normalized_failures: list[dict[str, Any]] = []
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+        if {
+            "failure_category",
+            "failure_severity",
+            "retryable",
+        }.issubset(failure.keys()):
+            normalized_failures.append(failure)
+            continue
+        classified = _classify_failure(
+            error_type=str(failure.get("error_type", "")),
+            error_message=str(failure.get("error_message", "")),
+            operation=str(failure.get("operation", "")),
+        )
+        normalized_failures.append(
+            {
+                **failure,
+                **classified,
+            }
+        )
+    return normalized_failures
 
 
 def _normalize_backfill_summary(
@@ -765,6 +819,9 @@ def _publish_run_registry(
                 "attempt_count",
                 "error_type",
                 "error_message",
+                "failure_category",
+                "failure_severity",
+                "retryable",
                 "page_number",
                 "batch_number",
                 "obsid_count",

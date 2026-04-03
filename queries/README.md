@@ -18,6 +18,12 @@ print(duckdb.sql(sql).df().to_string(index=False))
 PY
 ```
 
+Or use the example runner:
+
+```bash
+./.venv/bin/python examples/run_query_examples.py --all
+```
+
 Recommended order:
 
 1. `01_run_history.sql`
@@ -27,3 +33,4 @@ Recommended order:
 5. `05_runs_needing_attention.sql`
 6. `06_failure_details.sql`
 7. `07_dq_volume_metrics.sql`
+8. `08_failure_category_summary.sql`
